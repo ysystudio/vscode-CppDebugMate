@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { isMat, isPoint3Vector, is1DVector, isLikely1DMat, is1DSet, isMatx, is2DStdArray, is1DStdArray, isPoint3StdArray, is2DCStyleArray, is1DCStyleArray, is3DCStyleArray, is3DStdArray, isUninitializedOrInvalid, isUninitializedMat, isUninitializedMatFromChildren, isUninitializedVector, isPointerType, getPointerEvaluateExpression } from './utils/opencv';
+import { isMat, isPoint3Vector, is1DVector, isLikely1DMat, is1DSet, isMatx, is2DStdArray, is1DStdArray, isPoint3StdArray, is2DCStyleArray, is1DCStyleArray, is3DCStyleArray, is3DStdArray, isUninitializedOrInvalid, isUninitializedMat, isUninitializedMatFromChildren, isUninitializedVector, isPointerType, getPointerEvaluateExpression, isUnsignedCharBaseType } from './utils/opencv';
+import { logDebug, logInfo, logError, logWarn } from './utils/logger';
 import { SyncManager } from './utils/syncManager';
 import { PanelManager } from './utils/panelManager';
 
@@ -61,7 +62,8 @@ export class CVVariable extends vscode.TreeItem {
         public groupIndex?: number,
         public readonly isPointer: boolean = false,
         public readonly baseType: string = '',
-        public readonly sessionId?: string  // Add sessionId to check panel status
+    public readonly sessionId?: string,  // Add sessionId to check panel status
+    public readonly isRawUcharPointer: boolean = false
     ) {
         super(name, collapsibleState);
         this.tooltip = `${this.name}: ${this.type}${this.pairedWith ? ` (Paired with ${this.pairedWith})` : ''}${this.isPointer ? ' (pointer)' : ''}`;
@@ -70,7 +72,9 @@ export class CVVariable extends vscode.TreeItem {
         if (kind === 'pointcloud') typeIcon = 'layers';
         else if (kind === 'plot') typeIcon = 'graph';
         
-        this.isEmpty = (sizeInfo === '0' || sizeInfo === '0x0' || sizeInfo === '' || size === 0);
+        const emptyCondition = (sizeInfo === '0' || sizeInfo === '0x0' || sizeInfo === '' || size === 0);
+        // For synthetic raw uchar pointer entries we treat them as non-empty so they remain clickable
+        this.isEmpty = this.isRawUcharPointer ? false : emptyCondition;
         const displaySize = this.isEmpty ? 'empty' : sizeInfo;
         
         // Check if panel is open
@@ -97,7 +101,8 @@ export class CVVariable extends vscode.TreeItem {
             this.contextValue = `cvVariable:${kind}${this.isEmpty ? ':empty' : ''}${this.isPointer ? ':pointer' : ''}${isOpen ? ':open' : ''}`;
         }
 
-        if (!this.isEmpty) {
+        // Allow raw-uchar-pointer synthetic items to be clickable even if size is 0
+        if (!this.isEmpty || this.isRawUcharPointer) {
             this.command = {
                 command: 'cv-debugmate.viewVariable',
                 title: 'View Variable',
@@ -239,7 +244,7 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                 const stackFrame = activeStackItem as vscode.DebugStackFrame;
                 frameId = stackFrame.frameId;
                 threadId = stackFrame.threadId;
-                console.log(`CVVariablesProvider: Using user-selected stack frame: frameId=${frameId}, threadId=${threadId}`);
+                logDebug(`CVVariablesProvider: Using user-selected stack frame: frameId=${frameId}, threadId=${threadId}`);
             } else {
                 // Fallback: use first thread's top frame
                 const threadsResponse = await debugSession.customRequest('threads');
@@ -263,7 +268,7 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                 }
                 
                 frameId = stackTraceResponse.stackFrames[0].id;
-                console.log(`CVVariablesProvider: Using fallback (first thread top frame): frameId=${frameId}, threadId=${threadId}`);
+                logDebug(`CVVariablesProvider: Using fallback (first thread top frame): frameId=${frameId}, threadId=${threadId}`);
             }
             
             const scopesResponse = await debugSession.customRequest('scopes', { frameId });
@@ -282,10 +287,13 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                     // Check if this is a pointer type
                     const pointerInfo = isPointerType(v.type || "");
                     
+                    // DEBUG LOG: Log all variables being processed
+                    logDebug(`[VAR-SCAN] Processing variable: "${variableName}" type="${v.type}" value="${v.value}" isPointer=${pointerInfo.isPointer}`);
+                    
                     // Check if variable is uninitialized or invalid
                     const valueStr = v.value || v.result || "";
                     if (isUninitializedOrInvalid(valueStr)) {
-                        console.warn(`Variable "${variableName}" appears to be uninitialized or invalid: ${valueStr}`);
+                        logWarn(`Variable "${variableName}" appears to be uninitialized or invalid: ${valueStr}`);
                         // Add a warning variable to the list
                         const warningVar = new CVVariable(
                             variableName,
@@ -308,6 +316,7 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                         warningVar.tooltip = `Variable appears to be uninitialized or contains invalid data.\nValue: ${valueStr}`;
                         warningVar.contextValue = 'cvVariable:uninitialized';
                         visualizableVariables.push(warningVar);
+                        logDebug(`[VAR-SCAN] Skipped as uninitialized: "${variableName}"`);
                         continue; // Skip further processing for this variable
                     }
                     
@@ -320,7 +329,7 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                         // Check if pointer is null
                         const ptrValue = v.value || "";
                         if (ptrValue === "0x0" || ptrValue === "0x0000000000000000" || ptrValue === "nullptr" || ptrValue === "NULL" || ptrValue === "0") {
-                            console.log(`Pointer "${variableName}" is null, skipping`);
+                            logDebug(`Pointer "${variableName}" is null, skipping`);
                             continue;
                         }
                         
@@ -330,12 +339,12 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                             type: pointerInfo.baseType
                         };
                         actualEvaluateName = `(*${variableName})`;
-                        console.log(`Detected pointer type: ${v.type} -> base type: ${pointerInfo.baseType}`);
+                        logDebug(`Detected pointer type: ${v.type} -> base type: ${pointerInfo.baseType}`);
                     }
                     
                     // Special check for cv::Mat - check if it has suspicious member values
                     if (isUninitializedMat(typeCheckInfo)) {
-                        console.warn(`cv::Mat "${variableName}" appears to be uninitialized (suspicious member values)`);
+                        logWarn(`cv::Mat "${variableName}" appears to be uninitialized (suspicious member values)`);
                         const warningVar = new CVVariable(
                             variableName,
                             v.type || 'cv::Mat',
@@ -356,6 +365,63 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                         warningVar.tooltip = `cv::Mat appears to be uninitialized.\nSuspicious values detected (e.g., datastart=<not available>, unreasonable dimensions).\nValue: ${valueStr}`;
                         warningVar.contextValue = 'cvVariable:uninitialized';
                         visualizableVariables.push(warningVar);
+                        continue;
+                    }
+
+                    // Special check for unsigned char * and unsigned char ** pointers (raw grayscale image data)
+                    const rawUcharType = (v.type || "").trim();
+                    const pointerInfoForRaw = isPointerType(rawUcharType);
+                    
+                    // Check 1: using the structured pointer detection
+                    const structuredCheck = pointerInfoForRaw.isPointer && isUnsignedCharBaseType(pointerInfoForRaw.baseType || "");
+                    
+                    // Check 2: raw string contains unsigned char + pointer stars
+                    const rawTypeLower = rawUcharType.toLowerCase();
+                    const isUnsignedCharRaw = rawTypeLower.includes('unsigned char') || rawTypeLower.includes('uchar') || rawTypeLower.includes('uint8_t');
+                    const hasPointerStars = rawTypeLower.includes('*');
+                    
+                    // Accept if either check passes
+                    const isUnsignedCharPointer = structuredCheck || (isUnsignedCharRaw && hasPointerStars);
+                    
+                    // ALWAYS log for debugging - this is critical
+                    logDebug(`[UCHAR-CHECK] Processing "${variableName}": rawUcharType="${rawUcharType}"`);
+                    
+                    if (isUnsignedCharRaw || structuredCheck || isUnsignedCharPointer) {
+                        // Always log if there's any hint of unsigned char or structural match
+                        logDebug(`[UCHAR-CHECK-DETAIL] Match found for "${variableName}"!`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   v.type="${v.type}"`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   rawUcharType="${rawUcharType}"`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   pointerInfoForRaw.isPointer=${pointerInfoForRaw.isPointer}, baseType="${pointerInfoForRaw.baseType}", pointerDepth=${pointerInfoForRaw.pointerDepth}`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   structuredCheck=${structuredCheck}: isPointer=${pointerInfoForRaw.isPointer}, baseType="${pointerInfoForRaw.baseType}"`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   rawTypeLower="${rawTypeLower}"`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   isUnsignedCharRaw=${isUnsignedCharRaw}, hasPointerStars=${hasPointerStars}`);
+                        logDebug(`[UCHAR-CHECK-DETAIL]   isUnsignedCharPointer=${isUnsignedCharPointer}`);
+                    }
+                    
+                    if (isUnsignedCharPointer) {
+                        logInfo(`[UCHAR-DETECT] ✓ Detected unsigned char pointer: ${variableName} (type: ${rawUcharType}, pointerDepth=${pointerInfoForRaw.pointerDepth})`);
+                        // Add as a visualizable mat variable (will prompt for dimensions)
+                        // Use a positive size so isEmpty=false and command is enabled
+                        const rawUcharVar = new CVVariable(
+                            variableName,
+                            v.type || (pointerInfoForRaw.pointerDepth >= 2 ? 'unsigned char **' : 'unsigned char *'),
+                            variableName,
+                            v.variablesReference,
+                            v.value || (pointerInfoForRaw.pointerDepth >= 2 ? '<unsigned char **>' : '<unsigned char *>'),
+                            vscode.TreeItemCollapsibleState.None,
+                            'mat',
+                            0,
+                            'raw grayscale (enter WxH)',  // Placeholder size info
+                            false,  // not paired
+                            undefined,
+                            undefined,
+                            true,  // isPointer=true for all unsigned char pointers
+                            'unsigned char',  // baseType is always unsigned char
+                            debugSession.id,
+                            true // isRawUcharPointer
+                        );
+                        visualizableVariables.push(rawUcharVar);
+                        logDebug(`[UCHAR-DETECT] ✓ Added "${variableName}" to visualizable variables. Total now: ${visualizableVariables.length}`);
                         continue;
                     }
                     
@@ -649,6 +715,12 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
             for (const res of results) {
                 if (res) visualizableVariables.push(res);
             }
+            
+            logDebug(`[TREE-BUILD] Raw pointer variables detected before filtering: ${visualizableVariables.filter((v: any) => v.isRawUcharPointer).length}`);
+            logDebug(`[TREE-BUILD] Final visualizableVariables count: ${visualizableVariables.length}`);
+            visualizableVariables.forEach((v, i) => {
+                logDebug(`  [${i}] ${v.name}: type=${v.type}, kind=${v.kind}, isRawUcharPointer=${(v as any).isRawUcharPointer}, isPointer=${v.isPointer}, baseType=${v.baseType}`);
+            });
             
             this.variables = visualizableVariables;
             

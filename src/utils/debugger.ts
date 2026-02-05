@@ -1344,6 +1344,66 @@ export async function is1DCStyleArrayEnhanced(
 }
 
 /**
+ * Resolve a pointer expression to a memory reference (hex address or memoryReference)
+ * Tries a few common evaluation strategies and returns the first valid memory reference found.
+ */
+export async function resolvePointerAddress(
+  debugSession: vscode.DebugSession,
+  expression: string,
+  frameId: number
+): Promise<string | null> {
+  const context = getEvaluateContext(debugSession);
+  const candidates = [
+    expression,
+    `(${expression})`,
+    `*${expression}`,
+    `&${expression}[0]`,
+    `(${expression})` // duplicate safe fallback
+  ];
+
+  for (const expr of candidates) {
+    try {
+      const resp = await evaluateWithTimeout(debugSession, expr, frameId, 5000);
+      const val = resp.result || resp.value || '';
+      // memoryReference field may be present on the response object
+      if (resp.memoryReference && isValidMemoryReference(resp.memoryReference)) {
+        return resp.memoryReference;
+      }
+      const m = (val || '').toString().match(/0x[0-9a-fA-F]+/);
+      if (m && isValidMemoryReference(m[0])) {
+        return m[0];
+      }
+    } catch (e) {
+      // try next candidate
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Read an array of pointer values (e.g., unsigned char ** rows) by evaluating baseExpr[i]
+ * Returns an array of memoryReferences (strings). Throws if any pointer cannot be resolved.
+ */
+export async function readPointerArray(
+  debugSession: vscode.DebugSession,
+  baseExpr: string,
+  count: number,
+  frameId: number
+): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const expr = `${baseExpr}[${i}]`;
+    const addr = await resolvePointerAddress(debugSession, expr, frameId);
+    if (!addr) {
+      throw new Error(`Failed to resolve pointer for ${expr}`);
+    }
+    out.push(addr);
+  }
+  return out;
+}
+
+/**
  * Get data pointer for C-style 1D array.
  * C-style arrays are stored contiguously.
  * We need to get the address of the first element [0].

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { logDebug, logInfo, logError, logWarn } from './logger';
 
 export interface ViewState {
     // For Mat (Image)
@@ -30,12 +31,30 @@ export class SyncManager {
     // variableName -> size (confirmed by evaluation)
     private static confirmed1DVariables: Map<string, number> = new Map();
 
+    // variableName -> raw pointer dimensions (width x height) for unsigned char * visualization
+    private static rawPointerDimensions: Map<string, { width: number; height: number }> = new Map();
+
     static markAs1D(variableName: string, size: number) {
         this.confirmed1DVariables.set(variableName, size);
     }
 
     static getConfirmed1DSize(variableName: string): number | undefined {
         return this.confirmed1DVariables.get(variableName);
+    }
+
+    // Store dimensions for raw pointer visualization
+    static setRawPointerDimensions(variableName: string, width: number, height: number) {
+        this.rawPointerDimensions.set(variableName, { width, height });
+    }
+
+    // Get stored dimensions for raw pointer visualization
+    static getRawPointerDimensions(variableName: string): { width: number; height: number } | undefined {
+        return this.rawPointerDimensions.get(variableName);
+    }
+
+    // Check if variable has stored raw pointer dimensions
+    static hasRawPointerDimensions(variableName: string): boolean {
+        return this.rawPointerDimensions.has(variableName);
     }
 
     // Track if a variable has received the group state at least once
@@ -216,7 +235,7 @@ export class SyncManager {
     static restoreState(variableName: string) {
         const panel = this.panels.get(variableName);
         if (!panel) {
-            console.log(`[SyncManager] restoreState: panel for ${variableName} not found`);
+            logDebug(`[SyncManager] restoreState: panel for ${variableName} not found`);
             return;
         }
 
@@ -224,7 +243,7 @@ export class SyncManager {
         if (groupId) {
             const state = this.groupStates.get(groupId);
             if (state) {
-                console.log(`[SyncManager] restoreState: sending group state to ${variableName}`);
+                logDebug(`[SyncManager] restoreState: sending group state to ${variableName}`);
                 panel.webview.postMessage({
                     command: 'setView',
                     state: state
@@ -237,13 +256,13 @@ export class SyncManager {
         // Not in a group, but might have a saved state from previous panel
         const savedState = this.variableStates.get(variableName);
         if (savedState) {
-            console.log(`[SyncManager] restoreState: sending saved state to ${variableName}`);
+            logDebug(`[SyncManager] restoreState: sending saved state to ${variableName}`);
             panel.webview.postMessage({
                 command: 'setView',
                 state: savedState
             });
         } else {
-            console.log(`[SyncManager] restoreState: no state found for ${variableName}`);
+            logDebug(`[SyncManager] restoreState: no state found for ${variableName}`);
         }
     }
 
@@ -312,30 +331,30 @@ export class SyncManager {
     static syncPixelHighlight(sourceVar: string, pixelX: number | null, pixelY: number | null) {
         const groupId = this.variableToGroup.get(sourceVar);
         if (!groupId) {
-            console.log(`[SyncManager] syncPixelHighlight: ${sourceVar} is not in a group`);
+            logDebug(`[SyncManager] syncPixelHighlight: ${sourceVar} is not in a group`);
             return;
         }
         
         const varsInGroup = this.groupToVariables.get(groupId);
         if (!varsInGroup) {
-            console.log(`[SyncManager] syncPixelHighlight: group ${groupId} has no variables`);
+            logDebug(`[SyncManager] syncPixelHighlight: group ${groupId} has no variables`);
             return;
         }
         
-        console.log(`[SyncManager] syncPixelHighlight: ${sourceVar} -> group ${groupId}, syncing to ${varsInGroup.size - 1} other panels`);
+        logDebug(`[SyncManager] syncPixelHighlight: ${sourceVar} -> group ${groupId}, syncing to ${varsInGroup.size - 1} other panels`);
         
         for (const targetVar of varsInGroup) {
             if (targetVar !== sourceVar) {
                 const targetPanel = this.panels.get(targetVar);
                 if (targetPanel) {
-                    console.log(`[SyncManager] syncPixelHighlight: sending to ${targetVar}, pixel=(${pixelX}, ${pixelY})`);
+                    logDebug(`[SyncManager] syncPixelHighlight: sending to ${targetVar}, pixel=(${pixelX}, ${pixelY})`);
                     targetPanel.webview.postMessage({
                         command: 'setPixelHighlight',
                         pixelX,
                         pixelY
                     });
                 } else {
-                    console.log(`[SyncManager] syncPixelHighlight: panel for ${targetVar} not found`);
+                    logDebug(`[SyncManager] syncPixelHighlight: panel for ${targetVar} not found`);
                 }
             }
         }

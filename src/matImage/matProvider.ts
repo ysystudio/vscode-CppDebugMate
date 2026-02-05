@@ -6,7 +6,10 @@ import {
   getMemorySample,
   get2DStdArrayDataPointer,
   getCStyle2DArrayDataPointer,
-  get3DArrayDataPointer
+  get3DArrayDataPointer,
+  getEvaluateContext,
+  readPointerArray,
+  resolvePointerAddress
 } from "../utils/debugger";
 import { getBytesPerElement } from "../utils/opencv";
 import { getWebviewContentForMat } from "./matWebview";
@@ -361,6 +364,263 @@ export async function drawMatImage(
   } catch (error) {
     console.error("Error drawing Mat image:", error);
     throw error;
+  }
+}
+
+// New: Draw raw unsigned char * image given width/height
+export async function drawRawUcharPointerImage(
+  debugSession: vscode.DebugSession,
+  variableInfo: any,
+  frameId: number,
+  variableName: string,
+  width: number,
+  height: number,
+  reveal: boolean = true,
+  force: boolean = false,
+  panelVariableName?: string,
+  cancellationCheck?: () => boolean
+) {
+  const panelName = panelVariableName || variableName;
+  const panelTitle = `View: ${panelName}`;
+
+  const totalBytes = width * height; // single channel, 1 byte per pixel
+
+  // Create or reuse panel
+  const panel = PanelManager.getOrCreatePanel(
+    "MatImageViewer",
+    panelTitle,
+    debugSession.id,
+    panelName,
+    reveal,
+    undefined
+  );
+
+  try {
+    // Resolve pointer address robustly using helper
+    const dataPtr = await resolvePointerAddress(debugSession, variableName, frameId);
+    if (!dataPtr) {
+      throw new Error('Cannot resolve pointer address for ' + variableName);
+    }
+
+    // Read memory chunked
+    const dataResult = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Loading raw image ${width}x${height}`, cancellable: false },
+      async (progress) => {
+        progress.report({ message: `Reading ${totalBytes} bytes...` });
+        const buffer = await readMemoryChunked(debugSession, dataPtr, totalBytes, progress, cancellationCheck);
+        return { buffer };
+      }
+    );
+
+    const buffer = dataResult.buffer;
+    if (!buffer) throw new Error('Failed to read memory');
+
+    // Prepare panel HTML if not present
+    if (!panel.webview.html || panel.webview.html.length === 0) {
+      panel.webview.html = getWebviewContentForMat(panel.webview, height, width, 1, 0, { base64: "" });
+      panel.webview.postMessage({ command: 'ready' });
+      SyncManager.registerPanel(panelName, panel);
+    }
+
+    // Store dimensions for reload
+    SyncManager.setRawPointerDimensions(variableName, width, height);
+
+    // Set up message listener for reload handling (same as drawMatImage)
+    if ((panel as any)._syncListener) {
+      (panel as any)._syncListener.dispose();
+    }
+    (panel as any)._syncListener = panel.webview.onDidReceiveMessage(
+      async (message) => {
+        if ((panel as any)._isDisposing) {
+          return;
+        }
+        if (message.command === 'viewChanged') {
+          SyncManager.syncView(panelName, message.state);
+        } else if (message.command === 'pixelHighlight') {
+          SyncManager.syncPixelHighlight(panelName, message.pixelX, message.pixelY);
+        } else if (message.command === 'webviewReady') {
+          console.log(`[DEBUG-TRACE] webviewReady received for ${panelName}, restoring state`);
+          SyncManager.restoreState(panelName);
+        } else if (message.command === 'reload') {
+          console.log(`[DEBUG-TRACE] reload message received for ${variableName}`);
+          const currentSession = vscode.debug.activeDebugSession;
+          if (currentSession && currentSession.id === debugSession.id && !(panel as any)._isDisposing) {
+            // Check if we have stored dimensions for this variable
+            const storedDims = SyncManager.getRawPointerDimensions(variableName);
+            if (storedDims) {
+              console.log(`[DEBUG-TRACE] reload: using stored dimensions ${storedDims.width}x${storedDims.height}`);
+              // Use stored dimensions to reload
+              try {
+                await drawRawUcharPointerImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, false, true, panelVariableName);
+                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage completed`);
+              } catch (e) {
+                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage failed:`, e);
+              }
+            } else {
+              console.log(`[DEBUG-TRACE] reload: no stored dimensions, trying viewVariable command`);
+              Promise.resolve(vscode.commands.executeCommand('cv-debugmate.viewVariable', { name: variableName, evaluateName: variableName, skipToken: true }))
+                .then(() => console.log(`[DEBUG-TRACE] reload: viewVariable completed`))
+                .catch((e) => console.log(`[DEBUG-TRACE] reload: viewVariable failed:`, e));
+            }
+          } else {
+            console.log('Skipping reload - session mismatch or panel disposing');
+          }
+        }
+      }
+    );
+
+    // Post data
+    setTimeout(() => {
+      try {
+        if ((panel as any)._isDisposing) return;
+        panel.webview.postMessage({ command: 'completeData', data: new Uint8Array(buffer), rows: height, cols: width, channels: 1, depth: 0 });
+      } catch (e) {}
+    }, 0);
+
+  } catch (e) {
+    console.error('drawRawUcharPointerImage error:', e);
+    throw e;
+  }
+}
+
+// Read unsigned char ** (array of row pointers)
+export async function drawRawUcharPointerArrayImage(
+  debugSession: vscode.DebugSession,
+  variableInfo: any,
+  frameId: number,
+  variableName: string,
+  width: number,
+  height: number,
+  reveal: boolean = true,
+  force: boolean = false,
+  panelVariableName?: string,
+  cancellationCheck?: () => boolean
+) {
+  console.log(`=== drawRawUcharPointerArrayImage START ===`);
+  console.log(`  variableName="${variableName}", width=${width}, height=${height}`);
+  
+  const panelName = panelVariableName || variableName;
+  const panelTitle = `View: ${panelName}`;
+
+  const totalBytes = width * height; // single channel
+  console.log(`  totalBytes=${totalBytes}`);
+
+  const panel = PanelManager.getOrCreatePanel(
+    "MatImageViewer",
+    panelTitle,
+    debugSession.id,
+    panelName,
+    reveal,
+    undefined
+  );
+  console.log(`  Panel created/reused: ${panelTitle}`);
+
+  try {
+    // Try to resolve the array of row pointers using helper (may throw)
+    console.log(`  Reading ${height} row pointers...`);
+    const rowPointers = await readPointerArray(debugSession, variableName, height, frameId);
+    console.log(`  Successfully read ${rowPointers.length} row pointers`);
+    console.log(`  First 3 pointers: ${rowPointers.slice(0, 3).join(', ')}${rowPointers.length > 3 ? '...' : ''}`);
+
+    // Read each row sequentially with a progress indicator and cancellation support
+    const outBuffers: Buffer[] = [];
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Loading raw image ${width}x${height}`, cancellable: false },
+      async (progress) => {
+        console.log(`  Starting to read ${height} rows...`);
+        for (let r = 0; r < height; r++) {
+          if (cancellationCheck && cancellationCheck()) {
+            throw new Error('Operation cancelled');
+          }
+          const ptr = rowPointers[r];
+          progress.report({ message: `Reading row ${r + 1} / ${height}...` });
+          console.log(`  Reading row ${r + 1}/${height}, ptr=${ptr}`);
+          const rowBuf = await readMemoryChunked(debugSession, ptr, width, progress, cancellationCheck);
+          if (!rowBuf || rowBuf.length < width) {
+            throw new Error(`Failed to read row ${r} (expected ${width} bytes, got ${rowBuf ? rowBuf.length : 0})`);
+          }
+          outBuffers.push(rowBuf.slice(0, width));
+        }
+        console.log(`  Successfully read all ${height} rows`);
+      }
+    );
+
+    const final = Buffer.concat(outBuffers);
+    console.log(`  Final buffer size: ${final.length} bytes`);
+
+    if (!panel.webview.html || panel.webview.html.length === 0) {
+      panel.webview.html = getWebviewContentForMat(panel.webview, height, width, 1, 0, { base64: "" });
+      panel.webview.postMessage({ command: 'ready' });
+      SyncManager.registerPanel(panelName, panel);
+    }
+
+    // Store dimensions for reload
+    SyncManager.setRawPointerDimensions(variableName, width, height);
+
+    // Set up message listener for reload handling (same as drawMatImage)
+    if ((panel as any)._syncListener) {
+      (panel as any)._syncListener.dispose();
+    }
+    (panel as any)._syncListener = panel.webview.onDidReceiveMessage(
+      async (message) => {
+        if ((panel as any)._isDisposing) {
+          return;
+        }
+        if (message.command === 'viewChanged') {
+          SyncManager.syncView(panelName, message.state);
+        } else if (message.command === 'pixelHighlight') {
+          SyncManager.syncPixelHighlight(panelName, message.pixelX, message.pixelY);
+        } else if (message.command === 'webviewReady') {
+          console.log(`[DEBUG-TRACE] webviewReady received for ${panelName}, restoring state`);
+          SyncManager.restoreState(panelName);
+        } else if (message.command === 'reload') {
+          console.log(`[DEBUG-TRACE] reload message received for ${variableName}`);
+          const currentSession = vscode.debug.activeDebugSession;
+          if (currentSession && currentSession.id === debugSession.id && !(panel as any)._isDisposing) {
+            // Check if we have stored dimensions for this variable
+            const storedDims = SyncManager.getRawPointerDimensions(variableName);
+            if (storedDims) {
+              console.log(`[DEBUG-TRACE] reload: using stored dimensions ${storedDims.width}x${storedDims.height}`);
+              // Use stored dimensions to reload - try row pointers first, fallback to contiguous
+              try {
+                await drawRawUcharPointerArrayImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, false, true, panelVariableName);
+                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerArrayImage completed`);
+              } catch (e) {
+                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerArrayImage failed, trying contiguous:`, e);
+                // Fallback to contiguous buffer mode
+                try {
+                  await drawRawUcharPointerImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, false, true, panelVariableName);
+                  console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage (fallback) completed`);
+                } catch (e2) {
+                  console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage (fallback) failed:`, e2);
+                }
+              }
+            } else {
+              console.log(`[DEBUG-TRACE] reload: no stored dimensions, trying viewVariable command`);
+              Promise.resolve(vscode.commands.executeCommand('cv-debugmate.viewVariable', { name: variableName, evaluateName: variableName, skipToken: true }))
+                .then(() => console.log(`[DEBUG-TRACE] reload: viewVariable completed`))
+                .catch((e) => console.log(`[DEBUG-TRACE] reload: viewVariable failed:`, e));
+            }
+          } else {
+            console.log('Skipping reload - session mismatch or panel disposing');
+          }
+        }
+      }
+    );
+
+    setTimeout(() => {
+      try {
+        if ((panel as any)._isDisposing) return;
+        panel.webview.postMessage({ command: 'completeData', data: new Uint8Array(final), rows: height, cols: width, channels: 1, depth: 0 });
+        console.log(`  Posted completeData to webview: ${width}x${height} grayscale`);
+      } catch (e) {}
+    }, 0);
+
+    console.log(`=== drawRawUcharPointerArrayImage END ===`);
+
+  } catch (e) {
+    console.error('drawRawUcharPointerArrayImage error:', e);
+    throw e;
   }
 }
 

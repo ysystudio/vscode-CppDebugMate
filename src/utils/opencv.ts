@@ -21,26 +21,33 @@ const BASIC_NUMERIC_TYPES = [
  * - cv::Matx<T, m, n> *
  * - etc.
  */
-export function isPointerType(type: string): { isPointer: boolean; baseType: string } {
-  if (!type) return { isPointer: false, baseType: "" };
-  
+export function isPointerType(type: string): { isPointer: boolean; baseType: string; pointerDepth: number } {
+  if (!type) return { isPointer: false, baseType: "", pointerDepth: 0 };
+
   // Normalize the type string
   const normalizedType = type.trim();
-  
-  // Check for pointer patterns:
-  // - "type *" or "type*"
-  // - "type * const" or "type *const"
-  // - "const type *" or "const type*"
-  const pointerMatch = normalizedType.match(/^(.*?)\s*\*\s*(const)?$/);
-  
+
+  // Match one or more pointer stars and optional const qualifiers
+  // Examples matched: "unsigned char *", "unsigned char**", "const T * const"
+  const pointerMatch = normalizedType.match(/^(.*?)\s*(\*+)\s*(const)?$/);
+
   if (pointerMatch) {
     let baseType = pointerMatch[1].trim();
     // Remove leading 'const' if present
     baseType = baseType.replace(/^const\s+/, '').trim();
-    return { isPointer: true, baseType };
+    const depth = pointerMatch[2] ? pointerMatch[2].length : 1;
+    return { isPointer: true, baseType, pointerDepth: depth };
   }
-  
-  return { isPointer: false, baseType: "" };
+
+  return { isPointer: false, baseType: "", pointerDepth: 0 };
+}
+
+export function isUnsignedCharBaseType(type: string): boolean {
+  if (!type) return false;
+  let t = type.toLowerCase().trim();
+  // Remove common qualifiers that might be part of the base type string
+  t = t.replace(/\bconst\b/g, '').replace(/\bvolatile\b/g, '').replace(/\s+/g, ' ').trim();
+  return t === 'unsigned char' || t === 'uchar' || t === 'uint8_t';
 }
 
 /**

@@ -612,6 +612,85 @@ void demo_multithreaded() {
 }
 
 // ============================================================
+// SECTION 7: RAW UNSIGNED CHAR * POINTER TEST (NEW!)
+// ============================================================
+void demo_raw_uchar_pointer() {
+  std::cout << "\n=== Raw Unsigned Char * Pointer Test ===" << std::endl;
+  std::cout << "Test raw pointer visualization as grayscale image!" << std::endl;
+
+  // --- Contiguous unsigned char * buffer (grayscale) ---
+  const int WIDTH = 100;
+  const int HEIGHT = 80;
+  unsigned char *raw_buffer = new unsigned char[WIDTH * HEIGHT];
+
+  // Create a gradient pattern
+  for (int y = 0; y < HEIGHT; ++y) {
+    for (int x = 0; x < WIDTH; ++x) {
+      raw_buffer[y * WIDTH + x] = static_cast<unsigned char>(
+          (x * 255 / WIDTH + y * 255 / HEIGHT) / 2);
+    }
+  }
+
+  // Add some text-like patterns
+  for (int x = 30; x < 70; ++x) {
+    for (int y = 20; y < 40; ++y) {
+      raw_buffer[y * WIDTH + x] = 200;
+    }
+  }
+
+  std::cout << "  raw_buffer: unsigned char * (" << WIDTH << "x" << HEIGHT << ")"
+            << std::endl;
+  std::cout << "  Tip: Use 'View as Image' and enter '" << WIDTH << "x"
+            << HEIGHT << "' for dimensions" << std::endl;
+
+  // --- unsigned char ** (row pointers - contiguous buffer) ---
+  unsigned char **row_pointers = new unsigned char *[HEIGHT];
+  for (int y = 0; y < HEIGHT; ++y) {
+    row_pointers[y] = &raw_buffer[y * WIDTH];
+  }
+
+  std::cout << "  row_pointers: unsigned char ** (row pointer array, contiguous)"
+            << std::endl;
+  std::cout << "  Tip: Enter '" << WIDTH << "x" << HEIGHT
+            << "' and choose 'Row pointers' or 'Contiguous buffer'" << std::endl;
+
+  // --- unsigned char ** with separate row allocations ---
+  unsigned char **separate_rows = new unsigned char *[HEIGHT];
+  for (int y = 0; y < HEIGHT; ++y) {
+    separate_rows[y] = new unsigned char[WIDTH];
+    for (int x = 0; x < WIDTH; ++x) {
+      // Create a different pattern for separate rows
+      separate_rows[y][x] = static_cast<unsigned char>(
+          ((x + y) * 255 / (WIDTH + HEIGHT)));
+    }
+  }
+
+  std::cout << "  separate_rows: unsigned char ** (each row separately allocated)"
+            << std::endl;
+  std::cout << "  Tip: Enter '" << WIDTH << "x" << HEIGHT
+            << "' and choose 'Row pointers'" << std::endl;
+
+  // ===== BREAKPOINT HERE =====
+  int bp7 = 0; // Set breakpoint here to test raw pointer visualization
+  (void)bp7;
+  (void)raw_buffer;
+  (void)row_pointers;
+  (void)separate_rows;
+
+  // Cleanup separate rows first
+  for (int y = 0; y < HEIGHT; ++y) {
+    delete[] separate_rows[y];
+  }
+  delete[] separate_rows;
+
+  // Cleanup contiguous buffer
+  delete[] row_pointers;
+  delete[] raw_buffer;
+
+  std::cout << "  Raw pointer demo complete!" << std::endl;
+}
+
+// ============================================================
 // MAIN
 // ============================================================
 int main() {
@@ -628,7 +707,8 @@ int main() {
   demo_1d_plots();
   demo_auto_refresh();
   demo_pointer_types();
-  demo_multithreaded(); // NEW: Multi-threaded debugging examples
+  demo_multithreaded();
+  demo_raw_uchar_pointer(); // NEW: Raw unsigned char * pointer test
 
   std::cout << "\n=== All demos complete ===" << std::endl;
   return 0;

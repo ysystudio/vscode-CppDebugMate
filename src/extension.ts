@@ -1,14 +1,14 @@
 import * as vscode from "vscode";
 import { getEvaluateContext, is2DStdArrayEnhanced, is2DCStyleArrayEnhanced, is1DCStyleArrayEnhanced, is3DCStyleArrayEnhanced, is3DStdArrayEnhanced } from "./utils/debugger";
 import { drawPointCloud, drawStdArrayPointCloud } from "./pointCloud/pointCloudProvider";
-import { drawMatImage, drawMatxImage, draw2DStdArrayImage, draw3DArrayImage } from "./matImage/matProvider";
+import { drawMatImage, drawMatxImage, draw2DStdArrayImage, draw3DArrayImage, drawRawUcharPointerImage, drawRawUcharPointerArrayImage } from "./matImage/matProvider";
 import { drawPlot, drawStdArrayPlot, drawCStyleArrayPlot } from "./plot/plotProvider";
 import { CVVariablesProvider, CVVariable, CVGroup } from "./cvVariablesProvider";
 import { PanelManager } from "./utils/panelManager";
 import { SyncManager } from "./utils/syncManager";
-import { isPoint3Vector, isMat, is1DVector, isLikely1DMat, is1DSet, isMatx, is2DStdArray, is1DStdArray, isPoint3StdArray, is2DCStyleArray, is1DCStyleArray, is3DCStyleArray, is3DStdArray, isUninitializedOrInvalid, isUninitializedMat, isUninitializedMatFromChildren, isUninitializedVector, isPointerType, getPointerEvaluateExpression } from "./utils/opencv";
+import { isPoint3Vector, isMat, is1DVector, isLikely1DMat, is1DSet, isMatx, is2DStdArray, is1DStdArray, isPoint3StdArray, is2DCStyleArray, is1DCStyleArray, is3DCStyleArray, is3DStdArray, isUninitializedOrInvalid, isUninitializedMat, isUninitializedMatFromChildren, isUninitializedVector, isPointerType, getPointerEvaluateExpression, isUnsignedCharBaseType } from "./utils/opencv";
 import { getMatInfoFromVariables } from "./matImage/matProvider";
-import { logDebug, logInfo, logError } from "./utils/logger";
+import { logDebug, logInfo, logError, logWarn } from "./utils/logger";
 
 // Request management: cancel old requests when new ones arrive
 interface PendingRequest {
@@ -21,10 +21,10 @@ const pendingRequests = new Map<string, PendingRequest>();
 export function activate(context: vscode.ExtensionContext) {
   // Global safety nets to surface unexpected errors that may desync UI
   process.on('unhandledRejection', (reason: any) => {
-    console.error('[cv-debugmate] UnhandledPromiseRejection:', reason);
+    logError('[cv-debugmate] UnhandledPromiseRejection:', reason);
   });
   process.on('uncaughtException', (error: any) => {
-    console.error('[cv-debugmate] UncaughtException:', error);
+    logError('[cv-debugmate] UncaughtException:', error);
   });
 
   logInfo('Extension "cv-debugmate-cpp" is now active.');
@@ -288,6 +288,13 @@ export function activate(context: vscode.ExtensionContext) {
       const isPointer = variable.isPointer || false;
       const baseType = variable.baseType || "";
       
+      // Log what we received
+      console.log(`=== visualizeVariable called for "${variableName}" ===`);
+      console.log(`  variable.type="${variable?.type}"`);
+      console.log(`  variable.isPointer=${variable?.isPointer}`);
+      console.log(`  variable.baseType="${variable?.baseType}"`);
+      console.log(`  isPointer=${isPointer}, baseType="${baseType}"`);
+      
       // For panel management, use the original variable name (without dereference)
       // This ensures pointer and its pointee share the same panel
       const panelVariableName = variable.name || variableName.replace(/^\(\*/, '').replace(/\)$/, '');
@@ -324,7 +331,7 @@ export function activate(context: vscode.ExtensionContext) {
       
     } catch (error: any) {
       if (reveal) vscode.window.showErrorMessage(`Error: ${error.message || error}`);
-      logError("ERROR during execution:", error);
+      logError("ERROR during execution:", error?.message || error);
     }
   }
   
@@ -339,6 +346,13 @@ export function activate(context: vscode.ExtensionContext) {
     debugSession: vscode.DebugSession,
     cancellationCheck?: () => boolean
   ) {
+    console.log(`\n========================================`);
+    console.log(`visualizeVariableInternal ENTRY`);
+    console.log(`  variable:`, variable);
+    console.log(`  variableName:`, variableName);
+    console.log(`  panelVariableName:`, panelVariableName);
+    console.log(`  isPointer:`, isPointer);
+    console.log(`  baseType:`, baseType);
     // Check if cancelled before starting
     if (cancellationCheck && cancellationCheck()) {
       logDebug(`Request for ${panelVariableName} was cancelled before starting`);
@@ -470,7 +484,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
       
-      const matxInfo = isMatx(variableInfo);
+       const matxInfo = isMatx(variableInfo);
       const is1DMatType = isLikely1DMat(variableInfo);
       const vector1D = is1DVector(variableInfo);
       const set1D = is1DSet(variableInfo);
@@ -698,6 +712,103 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
+      // Special-case: raw unsigned char pointer visualization (user-provided width x height)
+      try {
+        const originalType = variable.type || "";
+        const evalType = variableInfo?.type || "";
+        const pointerCandidateType = (originalType || evalType || baseType || variable.evaluateName || variable.name || "");
+        const pointerInfo = isPointerType(pointerCandidateType);
+        
+        const unsignedCharCheck = isUnsignedCharBaseType(baseType);
+        
+        // Check if the type string contains unsigned char pattern and pointer indicators
+        const rawTypeStr = pointerCandidateType.toLowerCase();
+        const isUnsignedCharRaw = rawTypeStr.includes('unsigned char') || rawTypeStr.includes('uchar') || rawTypeStr.includes('uint8_t');
+        const hasPointerStars = rawTypeStr.includes('*');
+        
+        // Accept if: (it's an unsigned char pointer) OR (type string contains unsigned char + pointers)
+        const finalCondition = (isPointer && unsignedCharCheck) || (isUnsignedCharRaw && hasPointerStars);
+        
+        if (finalCondition) {
+          logInfo(`RAW UNSIGNED CHAR POINTER DETECTED for ${variableName}`);
+          // Prompt the user for width x height
+          const lastKey = `cvdm.lastDims::${debugSession.id}::${panelVariableName}`;
+          const last = context.workspaceState.get<string>(lastKey);
+          const prefill = last || '';
+
+          const input = await vscode.window.showInputBox({
+            prompt: `Enter image dimensions for ${panelVariableName} (width x height, e.g. 640x480)`,
+            value: prefill,
+            ignoreFocusOut: true
+          });
+
+          if (!input) {
+            // User cancelled
+            return;
+          }
+
+          const m = input.trim().match(/^\s*(\d+)\s*[xX]\s*(\d+)\s*$/);
+          if (!m) {
+            vscode.window.showErrorMessage('Invalid size format. Use WIDTHxHEIGHT (e.g. 640x480)');
+            return;
+          }
+
+          const width = parseInt(m[1], 10);
+          const height = parseInt(m[2], 10);
+          if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) {
+            vscode.window.showErrorMessage('Invalid dimensions');
+            return;
+          }
+
+          // Use workspace configuration for max read bytes (fallback to 64MB)
+          const cfg = vscode.workspace.getConfiguration('cvDebugmate');
+          const MAX_BYTES = cfg.get<number>('maxReadBytes', 64 * 1024 * 1024);
+          const total = width * height;
+          if (total > MAX_BYTES) {
+            vscode.window.showErrorMessage(`Requested image size exceeds safety limit (${Math.round(MAX_BYTES / 1024 / 1024)}MB). Reduce dimensions.`);
+            return;
+          }
+
+          // Save dims for next time
+          context.workspaceState.update(lastKey, `${width}x${height}`);
+
+          // If this is a double pointer (unsigned char **), ask user how to treat it
+          const pointerInfo2 = isPointerType(pointerCandidateType);
+          let treatAsRowPointers = false;
+          if (pointerInfo2.pointerDepth >= 2) {
+            const pick = await vscode.window.showQuickPick([
+              { label: 'Row pointers (each row is separate) (Recommended)', description: 'Treat as unsigned char ** and read each row pointer' },
+              { label: 'Treat as contiguous buffer', description: 'Treat pointer-of-pointer as contiguous buffer and read width*height bytes from first pointer' }
+            ], { placeHolder: 'How should the pointer be interpreted?' });
+            if (!pick) return; // user cancelled
+            treatAsRowPointers = pick.label.startsWith('Row pointers');
+          }
+
+          try {
+            const existingRequest = pendingRequests.get(`${debugSession.id}:${panelVariableName}`);
+            const cancellationCheck = existingRequest ? () => existingRequest.cancelled : undefined;
+            if (treatAsRowPointers) {
+              logInfo(`Calling drawRawUcharPointerArrayImage (row pointers mode) for ${variableName}`);
+              await drawRawUcharPointerArrayImage(debugSession, variableInfo, frameId, variableName, width, height, reveal, shouldForce, panelVariableName, cancellationCheck);
+            } else {
+              logInfo(`Calling drawRawUcharPointerImage (contiguous buffer mode) for ${variableName}`);
+              await drawRawUcharPointerImage(debugSession, variableInfo, frameId, variableName, width, height, reveal, shouldForce, panelVariableName, cancellationCheck);
+            }
+            PanelManager.markAsRefreshed("MatImageViewer", debugSession.id, panelVariableName);
+          } catch (e) {
+            logError(`Failed to draw raw uchar pointer for ${variableName}:`, e);
+            if (reveal) vscode.window.showErrorMessage(`Failed to read image data: ${e instanceof Error ? e.message : String(e)}`);
+          }
+
+          return;
+        }
+      } catch (e: any) {
+        logError('Error in pointer-based visualization check:', e);
+      }
+      
+      console.log(`Continuing to standard type detection...`);
+      console.log(`  Checking stdArrayPoint3, stdArray1D, cStyleArray1D, etc.`);
+      
       let viewType: "MatImageViewer" | "3DPointViewer" | "CurvePlotViewer" = "MatImageViewer";
       if (stdArrayPoint3.isPoint3Array || point3Info.isPoint3) {
         viewType = "3DPointViewer";
@@ -792,6 +903,7 @@ export function activate(context: vscode.ExtensionContext) {
       } else if (set1D.isSet) {
         await drawPlot(debugSession, variableName, set1D.elementType, reveal, shouldForce, variableInfo, true, panelVariableName);
       } else {
+        logWarn(`Variable type unknown for "${variableName}" (type: "${variable.type}")`);
         if (reveal) {
           vscode.window.showErrorMessage(
             "Variable is not visualizable (supported: cv::Mat, cv::Matx, Point3 vector, 1D/2D std::array, 1D numeric vector, or 1D numeric set)."
@@ -801,7 +913,8 @@ export function activate(context: vscode.ExtensionContext) {
       
       // Successfully visualized, mark this panel as up-to-date for the current debug version
       PanelManager.markAsRefreshed(viewType, debugSession.id, panelVariableName);
-  }
+      console.log(`========== visualizeVariableInternal END (success) ==========\n`);
+    }
 
   // Register the command to visualize from context menu
   context.subscriptions.push(
@@ -819,7 +932,24 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand(
       "cv-debugmate.viewVariable",
       async (cvVariable: CVVariable) => {
-        await visualizeVariable(cvVariable, false); // Changed to false
+        logDebug(`cv-debugmate.viewVariable invoked for ${cvVariable?.name}`);
+        // If this CVVariable was marked as a synthetic raw uchar pointer, short-circuit
+        if ((cvVariable as any)?.isRawUcharPointer) {
+          // Build a minimal argument shape expected by visualizeVariable
+          const arg = {
+            name: cvVariable.name,
+            evaluateName: cvVariable.evaluateName || cvVariable.name,
+            type: cvVariable.type,
+            variablesReference: cvVariable.variablesReference,
+            value: cvVariable.value,
+            isPointer: cvVariable.isPointer,
+            baseType: cvVariable.baseType
+          };
+          logDebug(`Detected synthetic raw uchar pointer CVVariable for ${cvVariable.name}, forwarding to visualizeVariable`);
+          await visualizeVariable(arg, false);
+          return;
+        }
+        await visualizeVariable(cvVariable, false);
       }
     )
   );

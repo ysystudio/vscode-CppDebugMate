@@ -1,7 +1,9 @@
 // Simple logger with configurable log level
 // Set to false to disable most logs and improve performance
-const ENABLE_DEBUG_LOGS = false;
-const ENABLE_INFO_LOGS = false;  // Disabled by default to reduce output
+// Enable debug/info logs locally when troubleshooting. Set to false for CI or
+// normal usage to reduce noisy output.
+const ENABLE_DEBUG_LOGS = true;
+const ENABLE_INFO_LOGS = true;
 
 export function logDebug(...args: any[]) {
     if (ENABLE_DEBUG_LOGS) {

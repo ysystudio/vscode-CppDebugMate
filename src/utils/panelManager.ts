@@ -258,15 +258,6 @@ export class PanelManager {
         }ms)`
       );
 
-      // Show brief tip when debugger is paused (only if we sent pause command)
-      if (debugSession) {
-        setTimeout(() => {
-          vscode.window.showInformationMessage(
-            "If buttons stuck, use shortcuts: F5 (Continue), F10 (Step Over), F11 (Step Into), Shift+F11 (Step Out), Shift+F5 (Stop)."
-          );
-        }, 300);
-      }
-
       // Clean up panel references (deferred to avoid blocking)
       setTimeout(() => {
         const entry = this.panels.get(key);

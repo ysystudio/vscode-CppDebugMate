@@ -1,22 +1,21 @@
 {
-    "name": "cv-debugmate-cpp",
-    "displayName": "CV DebugMate C++",
-    "description": "An extension for visualizing 1/2/3D data structures during C++ debugging. Inspired by Image Watch.",
-    "version": "0.0.37",
-    "license": "MIT",
-    "publisher": "zwdai",
+  "name": "cv-debugmate-cpp",
+  "displayName": "CV DebugMate C++",
+  "description": "Debug your Computer Vision C++ code with ease - Visualize cv::Mat, images, point clouds, and data plots directly in the VS Code debugger.",
+  "version": "0.0.52",
+  "publisher": "kirokun",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "bugs": {
+        "url": "https://github.com/dull-bird/cv_debug_mate_cpp/issues"
+    },
+    "homepage": "https://github.com/dull-bird/cv_debug_mate_cpp#readme",
     "repository": {
         "type": "git",
         "url": "https://github.com/dull-bird/cv_debug_mate_cpp"
     },
-    "bugs": {
-        "url": "https://github.com/dull-bird/cv_debug_mate_cpp/issues"
-    },
-    "homepage": "https://github.com/dull-bird/cv_debug_mate_cpp#readme",
     "icon": "assets/icon.png",
-    "engines": {
-        "vscode": "^1.93.0"
-    },
     "categories": [
         "Other"
     ],
@@ -93,7 +92,7 @@
                     "group": "navigation"
                 }
             ],
-            "view/item/context": [
+        "view/item/context": [
                 {
                     "command": "cv-debugmate.pairVariable",
                     "when": "view == cv-debugmate-variables && (viewItem =~ /^cvVariable:(mat|pointcloud)/)",
@@ -120,6 +119,19 @@
                     "group": "inline@1"
                 }
             ]
+        }
+        ,
+        "configuration": {
+            "type": "object",
+            "title": "CV DebugMate settings",
+            "properties": {
+                "cvDebugmate.maxReadBytes": {
+                    "type": "number",
+                    "default": 67108864,
+                    "minimum": 1024,
+                    "description": "Maximum number of bytes to read from debug memory at once when visualizing raw pointers (default 64MB)."
+                }
+            }
         }
     },
     "scripts": {
