@@ -731,32 +731,42 @@ export function activate(context: vscode.ExtensionContext) {
         
         if (finalCondition) {
           logInfo(`RAW UNSIGNED CHAR POINTER DETECTED for ${variableName}`);
-          // Prompt the user for width x height
+          // Prompt the user for width x height only when reveal=true (explicit user action)
           const lastKey = `cvdm.lastDims::${debugSession.id}::${panelVariableName}`;
           const last = context.workspaceState.get<string>(lastKey);
           const prefill = last || '';
 
-          const input = await vscode.window.showInputBox({
-            prompt: `Enter image dimensions for ${panelVariableName} (width x height, e.g. 640x480)`,
-            value: prefill,
-            ignoreFocusOut: true
-          });
+          let input: string | undefined;
+          if (reveal) {
+            input = await vscode.window.showInputBox({
+              prompt: `Enter image dimensions for ${panelVariableName} (width x height, e.g. 640x480)`,
+              value: prefill,
+              ignoreFocusOut: true
+            });
 
-          if (!input) {
-            // User cancelled
-            return;
+            if (!input) {
+              // User cancelled
+              return;
+            }
+          } else {
+            // Non-interactive invocation: only proceed if we have stored dimensions
+            input = prefill;
+            if (!input) {
+              logDebug(`No stored dimensions for ${panelVariableName} and non-interactive call; skipping visualization.`);
+              return;
+            }
           }
 
           const m = input.trim().match(/^\s*(\d+)\s*[xX]\s*(\d+)\s*$/);
           if (!m) {
-            vscode.window.showErrorMessage('Invalid size format. Use WIDTHxHEIGHT (e.g. 640x480)');
+            if (reveal) vscode.window.showErrorMessage('Invalid size format. Use WIDTHxHEIGHT (e.g. 640x480)');
             return;
           }
 
           const width = parseInt(m[1], 10);
           const height = parseInt(m[2], 10);
           if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) {
-            vscode.window.showErrorMessage('Invalid dimensions');
+            if (reveal) vscode.window.showErrorMessage('Invalid dimensions');
             return;
           }
 
@@ -765,23 +775,28 @@ export function activate(context: vscode.ExtensionContext) {
           const MAX_BYTES = cfg.get<number>('maxReadBytes', 64 * 1024 * 1024);
           const total = width * height;
           if (total > MAX_BYTES) {
-            vscode.window.showErrorMessage(`Requested image size exceeds safety limit (${Math.round(MAX_BYTES / 1024 / 1024)}MB). Reduce dimensions.`);
+            if (reveal) vscode.window.showErrorMessage(`Requested image size exceeds safety limit (${Math.round(MAX_BYTES / 1024 / 1024)}MB). Reduce dimensions.`);
             return;
           }
 
-          // Save dims for next time
-          context.workspaceState.update(lastKey, `${width}x${height}`);
+          // Save dims for next time (only save when interactive)
+          if (reveal) context.workspaceState.update(lastKey, `${width}x${height}`);
 
-          // If this is a double pointer (unsigned char **), ask user how to treat it
+          // If this is a double pointer (unsigned char **), ask user how to treat it when interactive
           const pointerInfo2 = isPointerType(pointerCandidateType);
           let treatAsRowPointers = false;
           if (pointerInfo2.pointerDepth >= 2) {
-            const pick = await vscode.window.showQuickPick([
-              { label: 'Row pointers (each row is separate) (Recommended)', description: 'Treat as unsigned char ** and read each row pointer' },
-              { label: 'Treat as contiguous buffer', description: 'Treat pointer-of-pointer as contiguous buffer and read width*height bytes from first pointer' }
-            ], { placeHolder: 'How should the pointer be interpreted?' });
-            if (!pick) return; // user cancelled
-            treatAsRowPointers = pick.label.startsWith('Row pointers');
+            if (reveal) {
+              const pick = await vscode.window.showQuickPick([
+                { label: 'Row pointers (each row is separate) (Recommended)', description: 'Treat as unsigned char ** and read each row pointer' },
+                { label: 'Treat as contiguous buffer', description: 'Treat pointer-of-pointer as contiguous buffer and read width*height bytes from first pointer' }
+              ], { placeHolder: 'How should the pointer be interpreted?' });
+              if (!pick) return; // user cancelled
+              treatAsRowPointers = pick.label.startsWith('Row pointers');
+            } else {
+              // Default for non-interactive calls: assume row pointers (recommended)
+              treatAsRowPointers = true;
+            }
           }
 
           try {
@@ -922,7 +937,7 @@ export function activate(context: vscode.ExtensionContext) {
       "extension.viewVariable",
       async (selectedVariable: any) => {
         const variable = selectedVariable.variable;
-        await visualizeVariable(variable, false); // Changed to false
+        await visualizeVariable(variable, false, true);
       }
     )
   );
@@ -946,10 +961,10 @@ export function activate(context: vscode.ExtensionContext) {
             baseType: cvVariable.baseType
           };
           logDebug(`Detected synthetic raw uchar pointer CVVariable for ${cvVariable.name}, forwarding to visualizeVariable`);
-          await visualizeVariable(arg, false);
+          await visualizeVariable(arg, false, false);
           return;
         }
-        await visualizeVariable(cvVariable, false);
+        await visualizeVariable(cvVariable, false, false);
       }
     )
   );
