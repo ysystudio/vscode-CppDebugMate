@@ -168,7 +168,7 @@ export class PanelManager {
       const entry = this.panels.get(key)!;
       entry.panel.title = title;
       if (reveal) {
-        entry.panel.reveal(entry.panel.viewColumn, false);
+        entry.panel.reveal(vscode.ViewColumn.Beside, false);
       }
       return entry.panel;
     }
@@ -186,7 +186,7 @@ export class PanelManager {
           existing.panel.title = `${title} (shared)`;
         }
         if (reveal) {
-          existing.panel.reveal(existing.panel.viewColumn, false);
+          existing.panel.reveal(vscode.ViewColumn.Beside, false);
         }
         // Also register this variable name as pointing to the same panel
         this.panels.set(key, this.panels.get(existing.key)!);
@@ -198,7 +198,7 @@ export class PanelManager {
     const panel = vscode.window.createWebviewPanel(
       viewType,
       title,
-      vscode.ViewColumn.One,
+      vscode.ViewColumn.Beside,
       {
         enableScripts: true,
         retainContextWhenHidden: true,

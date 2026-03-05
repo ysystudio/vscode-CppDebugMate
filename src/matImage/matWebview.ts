@@ -320,6 +320,7 @@ export function getWebviewContentForMat(
                 <button id="reload" title="强制从内存重新读取数据 (保持缩放)">🔄 Reload</button>
                 <button id="zoomIn">Zoom In</button>
                 <button id="zoomOut">Zoom Out</button>
+                <button id="fitWindow">Fit Window</button>
                 <button id="reset">Reset</button>
                 <span id="zoomLevel">100%    </span>
             </span>
@@ -586,7 +587,7 @@ export function getWebviewContentForMat(
                         applyViewState(pendingSyncState);
                         pendingSyncState = null;
                     } else if (!isInitialized) {
-                        resetView();
+                        fitViewToWindow();
                     }
                     
                     isInitialized = true;
@@ -1418,6 +1419,26 @@ export function getWebviewContentForMat(
                     requestRenderWithSync();
                 }
 
+                function fitViewToWindow() {
+                    if (viewW === 0 || viewH === 0) {
+                        const containerRect = container.getBoundingClientRect();
+                        viewW = containerRect.width;
+                        viewH = containerRect.height;
+                    }
+
+                    if (cols <= 0 || rows <= 0 || viewW <= 0 || viewH <= 0) {
+                        return;
+                    }
+
+                    const fitScale = Math.min(viewW / cols, viewH / rows);
+                    scale = Math.max(0.05, Math.min(100, fitScale));
+
+                    offsetX = (viewW - cols * scale) / 2;
+                    offsetY = (viewH - rows * scale) / 2;
+
+                    requestRenderWithSync();
+                }
+
                 function resetView() {
                     const MIN_DISPLAY_SIZE = 400; // 最小显示尺寸
                     const MAX_AUTO_SCALE = 100;    // 与 setZoom 的上限保持一致（100x = 10000%）
@@ -1454,6 +1475,10 @@ export function getWebviewContentForMat(
                     const cx = hasLastMouse ? lastMouseX : viewW / 2;
                     const cy = hasLastMouse ? lastMouseY : viewH / 2;
                     setZoomAt(cx, cy, scale / 1.5);
+                });
+
+                document.getElementById('fitWindow').addEventListener('click', () => {
+                    fitViewToWindow();
                 });
 
                 document.getElementById('reset').addEventListener('click', () => {

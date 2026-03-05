@@ -732,9 +732,11 @@ export function activate(context: vscode.ExtensionContext) {
         if (finalCondition) {
           logInfo(`RAW UNSIGNED CHAR POINTER DETECTED for ${variableName}`);
           // Prompt the user for width x height only when reveal=true (explicit user action)
-          const lastKey = `cvdm.lastDims::${debugSession.id}::${panelVariableName}`;
-          const last = context.workspaceState.get<string>(lastKey);
-          const prefill = last || '';
+          const perVariableDimsKey = `cvdm.lastDims::${panelVariableName}`;
+          const globalDimsKey = 'cvdm.lastDims::global';
+          const prefill = context.workspaceState.get<string>(perVariableDimsKey)
+            || context.workspaceState.get<string>(globalDimsKey)
+            || '';
 
           let input: string | undefined;
           if (reveal) {
@@ -780,7 +782,11 @@ export function activate(context: vscode.ExtensionContext) {
           }
 
           // Save dims for next time (only save when interactive)
-          if (reveal) context.workspaceState.update(lastKey, `${width}x${height}`);
+          if (reveal) {
+            const dimsValue = `${width}x${height}`;
+            context.workspaceState.update(perVariableDimsKey, dimsValue);
+            context.workspaceState.update(globalDimsKey, dimsValue);
+          }
 
           // If this is a double pointer (unsigned char **), ask user how to treat it when interactive
           const pointerInfo2 = isPointerType(pointerCandidateType);
