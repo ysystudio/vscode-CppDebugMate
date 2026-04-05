@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { isMat, isPoint3Vector, is1DVector, isLikely1DMat, is1DSet, isMatx, is2DStdArray, is1DStdArray, isPoint3StdArray, is2DCStyleArray, is1DCStyleArray, is3DCStyleArray, is3DStdArray, isUninitializedOrInvalid, isUninitializedMat, isUninitializedMatFromChildren, isUninitializedVector, isPointerType, getPointerEvaluateExpression, isUnsignedCharBaseType } from './utils/opencv';
+import { isMat, isPoint3Vector, is1DVector, isLikely1DMat, is1DSet, isMatx, is2DStdArray, is1DStdArray, isPoint3StdArray, is2DCStyleArray, is1DCStyleArray, is3DCStyleArray, is3DStdArray, isUninitializedOrInvalid, isUninitializedMat, isUninitializedMatFromChildren, isUninitializedVector, isPointerType, getPointerEvaluateExpression, getRawImagePointerTypeInfo } from './utils/opencv';
 import { logDebug, logInfo, logError, logWarn } from './utils/logger';
 import { SyncManager } from './utils/syncManager';
 import { PanelManager } from './utils/panelManager';
@@ -73,7 +73,7 @@ export class CVVariable extends vscode.TreeItem {
         else if (kind === 'plot') typeIcon = 'graph';
         
         const emptyCondition = (sizeInfo === '0' || sizeInfo === '0x0' || sizeInfo === '' || size === 0);
-        // For synthetic raw uchar pointer entries we treat them as non-empty so they remain clickable
+        // For synthetic raw pointer entries we treat them as non-empty so they remain clickable
         this.isEmpty = this.isRawUcharPointer ? false : emptyCondition;
         const displaySize = this.isEmpty ? 'empty' : sizeInfo;
         
@@ -101,7 +101,7 @@ export class CVVariable extends vscode.TreeItem {
             this.contextValue = `cvVariable:${kind}${this.isEmpty ? ':empty' : ''}${this.isPointer ? ':pointer' : ''}${isOpen ? ':open' : ''}`;
         }
 
-        // Allow raw-uchar-pointer synthetic items to be clickable even if size is 0
+        // Allow synthetic raw-pointer items to be clickable even if size is 0
         if (!this.isEmpty || this.isRawUcharPointer) {
             this.command = {
                 command: 'cv-debugmate.viewVariable',
@@ -368,60 +368,34 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                         continue;
                     }
 
-                    // Special check for unsigned char * and unsigned char ** pointers (raw grayscale image data)
-                    const rawUcharType = (v.type || "").trim();
-                    const pointerInfoForRaw = isPointerType(rawUcharType);
-                    
-                    // Check 1: using the structured pointer detection
-                    const structuredCheck = pointerInfoForRaw.isPointer && isUnsignedCharBaseType(pointerInfoForRaw.baseType || "");
-                    
-                    // Check 2: raw string contains unsigned char + pointer stars
-                    const rawTypeLower = rawUcharType.toLowerCase();
-                    const isUnsignedCharRaw = rawTypeLower.includes('unsigned char') || rawTypeLower.includes('uchar') || rawTypeLower.includes('uint8_t');
-                    const hasPointerStars = rawTypeLower.includes('*');
-                    
-                    // Accept if either check passes
-                    const isUnsignedCharPointer = structuredCheck || (isUnsignedCharRaw && hasPointerStars);
-                    
-                    // ALWAYS log for debugging - this is critical
-                    logDebug(`[UCHAR-CHECK] Processing "${variableName}": rawUcharType="${rawUcharType}"`);
-                    
-                    if (isUnsignedCharRaw || structuredCheck || isUnsignedCharPointer) {
-                        // Always log if there's any hint of unsigned char or structural match
-                        logDebug(`[UCHAR-CHECK-DETAIL] Match found for "${variableName}"!`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   v.type="${v.type}"`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   rawUcharType="${rawUcharType}"`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   pointerInfoForRaw.isPointer=${pointerInfoForRaw.isPointer}, baseType="${pointerInfoForRaw.baseType}", pointerDepth=${pointerInfoForRaw.pointerDepth}`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   structuredCheck=${structuredCheck}: isPointer=${pointerInfoForRaw.isPointer}, baseType="${pointerInfoForRaw.baseType}"`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   rawTypeLower="${rawTypeLower}"`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   isUnsignedCharRaw=${isUnsignedCharRaw}, hasPointerStars=${hasPointerStars}`);
-                        logDebug(`[UCHAR-CHECK-DETAIL]   isUnsignedCharPointer=${isUnsignedCharPointer}`);
-                    }
-                    
-                    if (isUnsignedCharPointer) {
-                        logInfo(`[UCHAR-DETECT] ✓ Detected unsigned char pointer: ${variableName} (type: ${rawUcharType}, pointerDepth=${pointerInfoForRaw.pointerDepth})`);
-                        // Add as a visualizable mat variable (will prompt for dimensions)
-                        // Use a positive size so isEmpty=false and command is enabled
-                        const rawUcharVar = new CVVariable(
+                    // Special check for supported raw numeric pointers (for 2D image display)
+                    const rawPointerType = (v.type || '').trim();
+                    const rawPointerInfo = getRawImagePointerTypeInfo(rawPointerType);
+
+                    logDebug(`[RAW-POINTER-CHECK] Processing "${variableName}": type="${rawPointerType}"`);
+                    if (rawPointerInfo.isSupported) {
+                        logInfo(`[RAW-POINTER-DETECT] ✓ Detected raw ${rawPointerInfo.baseType} pointer: ${variableName} (type: ${rawPointerType}, pointerDepth=${rawPointerInfo.pointerDepth})`);
+                        const pointerSuffix = rawPointerInfo.pointerDepth >= 2 ? ' **' : ' *';
+                        const rawPointerVar = new CVVariable(
                             variableName,
-                            v.type || (pointerInfoForRaw.pointerDepth >= 2 ? 'unsigned char **' : 'unsigned char *'),
+                            v.type || `${rawPointerInfo.baseType}${pointerSuffix}`,
                             variableName,
                             v.variablesReference,
-                            v.value || (pointerInfoForRaw.pointerDepth >= 2 ? '<unsigned char **>' : '<unsigned char *>'),
+                            v.value || `<${rawPointerInfo.baseType}${pointerSuffix}>`,
                             vscode.TreeItemCollapsibleState.None,
                             'mat',
                             0,
-                            'raw grayscale (enter WxH)',  // Placeholder size info
-                            false,  // not paired
+                            `raw ${rawPointerInfo.baseType} image (enter WxH)`,
+                            false,
                             undefined,
                             undefined,
-                            true,  // isPointer=true for all unsigned char pointers
-                            'unsigned char',  // baseType is always unsigned char
+                            true,
+                            rawPointerInfo.baseType,
                             debugSession.id,
-                            true // isRawUcharPointer
+                            true
                         );
-                        visualizableVariables.push(rawUcharVar);
-                        logDebug(`[UCHAR-DETECT] ✓ Added "${variableName}" to visualizable variables. Total now: ${visualizableVariables.length}`);
+                        visualizableVariables.push(rawPointerVar);
+                        logDebug(`[RAW-POINTER-DETECT] ✓ Added "${variableName}" to visualizable variables. Total now: ${visualizableVariables.length}`);
                         continue;
                     }
                     

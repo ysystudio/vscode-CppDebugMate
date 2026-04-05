@@ -367,14 +367,15 @@ export async function drawMatImage(
   }
 }
 
-// New: Draw raw unsigned char * image given width/height
-export async function drawRawUcharPointerImage(
+// Draw raw numeric pointer image given width/height.
+export async function drawRawPointerImage(
   debugSession: vscode.DebugSession,
   variableInfo: any,
   frameId: number,
   variableName: string,
   width: number,
   height: number,
+  depth: number,
   reveal: boolean = true,
   force: boolean = false,
   panelVariableName?: string,
@@ -383,7 +384,8 @@ export async function drawRawUcharPointerImage(
   const panelName = panelVariableName || variableName;
   const panelTitle = `View: ${panelName}`;
 
-  const totalBytes = width * height; // single channel, 1 byte per pixel
+  const bytesPerElement = getBytesPerElement(depth);
+  const totalBytes = width * height * bytesPerElement;
 
   // Create or reuse panel
   const panel = PanelManager.getOrCreatePanel(
@@ -417,7 +419,7 @@ export async function drawRawUcharPointerImage(
 
     // Prepare panel HTML if not present
     if (!panel.webview.html || panel.webview.html.length === 0) {
-      panel.webview.html = getWebviewContentForMat(panel.webview, height, width, 1, 0, { base64: "" });
+      panel.webview.html = getWebviewContentForMat(panel.webview, height, width, 1, depth, { base64: "" });
       panel.webview.postMessage({ command: 'ready' });
       SyncManager.registerPanel(panelName, panel);
     }
@@ -451,10 +453,10 @@ export async function drawRawUcharPointerImage(
               console.log(`[DEBUG-TRACE] reload: using stored dimensions ${storedDims.width}x${storedDims.height}`);
               // Use stored dimensions to reload
               try {
-                await drawRawUcharPointerImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, false, true, panelVariableName);
-                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage completed`);
+                await drawRawPointerImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, depth, false, true, panelVariableName);
+                console.log(`[DEBUG-TRACE] reload: drawRawPointerImage completed`);
               } catch (e) {
-                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage failed:`, e);
+                console.log(`[DEBUG-TRACE] reload: drawRawPointerImage failed:`, e);
               }
             } else {
               console.log(`[DEBUG-TRACE] reload: no stored dimensions, trying viewVariable command`);
@@ -473,36 +475,39 @@ export async function drawRawUcharPointerImage(
     setTimeout(() => {
       try {
         if ((panel as any)._isDisposing) return;
-        panel.webview.postMessage({ command: 'completeData', data: new Uint8Array(buffer), rows: height, cols: width, channels: 1, depth: 0 });
+        panel.webview.postMessage({ command: 'completeData', data: new Uint8Array(buffer), rows: height, cols: width, channels: 1, depth });
       } catch (e) {}
     }, 0);
 
   } catch (e) {
-    console.error('drawRawUcharPointerImage error:', e);
+    console.error('drawRawPointerImage error:', e);
     throw e;
   }
 }
 
-// Read unsigned char ** (array of row pointers)
-export async function drawRawUcharPointerArrayImage(
+// Read numeric T** as an array of row pointers.
+export async function drawRawPointerArrayImage(
   debugSession: vscode.DebugSession,
   variableInfo: any,
   frameId: number,
   variableName: string,
   width: number,
   height: number,
+  depth: number,
   reveal: boolean = true,
   force: boolean = false,
   panelVariableName?: string,
   cancellationCheck?: () => boolean
 ) {
-  console.log(`=== drawRawUcharPointerArrayImage START ===`);
+  console.log(`=== drawRawPointerArrayImage START ===`);
   console.log(`  variableName="${variableName}", width=${width}, height=${height}`);
   
   const panelName = panelVariableName || variableName;
   const panelTitle = `View: ${panelName}`;
 
-  const totalBytes = width * height; // single channel
+  const bytesPerElement = getBytesPerElement(depth);
+  const rowBytes = width * bytesPerElement;
+  const totalBytes = rowBytes * height;
   console.log(`  totalBytes=${totalBytes}`);
 
   const panel = PanelManager.getOrCreatePanel(
@@ -535,11 +540,11 @@ export async function drawRawUcharPointerArrayImage(
           const ptr = rowPointers[r];
           progress.report({ message: `Reading row ${r + 1} / ${height}...` });
           console.log(`  Reading row ${r + 1}/${height}, ptr=${ptr}`);
-          const rowBuf = await readMemoryChunked(debugSession, ptr, width, progress, cancellationCheck);
-          if (!rowBuf || rowBuf.length < width) {
-            throw new Error(`Failed to read row ${r} (expected ${width} bytes, got ${rowBuf ? rowBuf.length : 0})`);
+          const rowBuf = await readMemoryChunked(debugSession, ptr, rowBytes, progress, cancellationCheck);
+          if (!rowBuf || rowBuf.length < rowBytes) {
+            throw new Error(`Failed to read row ${r} (expected ${rowBytes} bytes, got ${rowBuf ? rowBuf.length : 0})`);
           }
-          outBuffers.push(rowBuf.slice(0, width));
+          outBuffers.push(rowBuf.slice(0, rowBytes));
         }
         console.log(`  Successfully read all ${height} rows`);
       }
@@ -549,7 +554,7 @@ export async function drawRawUcharPointerArrayImage(
     console.log(`  Final buffer size: ${final.length} bytes`);
 
     if (!panel.webview.html || panel.webview.html.length === 0) {
-      panel.webview.html = getWebviewContentForMat(panel.webview, height, width, 1, 0, { base64: "" });
+      panel.webview.html = getWebviewContentForMat(panel.webview, height, width, 1, depth, { base64: "" });
       panel.webview.postMessage({ command: 'ready' });
       SyncManager.registerPanel(panelName, panel);
     }
@@ -583,16 +588,16 @@ export async function drawRawUcharPointerArrayImage(
               console.log(`[DEBUG-TRACE] reload: using stored dimensions ${storedDims.width}x${storedDims.height}`);
               // Use stored dimensions to reload - try row pointers first, fallback to contiguous
               try {
-                await drawRawUcharPointerArrayImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, false, true, panelVariableName);
-                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerArrayImage completed`);
+                await drawRawPointerArrayImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, depth, false, true, panelVariableName);
+                console.log(`[DEBUG-TRACE] reload: drawRawPointerArrayImage completed`);
               } catch (e) {
-                console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerArrayImage failed, trying contiguous:`, e);
+                console.log(`[DEBUG-TRACE] reload: drawRawPointerArrayImage failed, trying contiguous:`, e);
                 // Fallback to contiguous buffer mode
                 try {
-                  await drawRawUcharPointerImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, false, true, panelVariableName);
-                  console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage (fallback) completed`);
+                  await drawRawPointerImage(debugSession, variableInfo, frameId, variableName, storedDims.width, storedDims.height, depth, false, true, panelVariableName);
+                  console.log(`[DEBUG-TRACE] reload: drawRawPointerImage (fallback) completed`);
                 } catch (e2) {
-                  console.log(`[DEBUG-TRACE] reload: drawRawUcharPointerImage (fallback) failed:`, e2);
+                  console.log(`[DEBUG-TRACE] reload: drawRawPointerImage (fallback) failed:`, e2);
                 }
               }
             } else {
@@ -611,15 +616,15 @@ export async function drawRawUcharPointerArrayImage(
     setTimeout(() => {
       try {
         if ((panel as any)._isDisposing) return;
-        panel.webview.postMessage({ command: 'completeData', data: new Uint8Array(final), rows: height, cols: width, channels: 1, depth: 0 });
-        console.log(`  Posted completeData to webview: ${width}x${height} grayscale`);
+        panel.webview.postMessage({ command: 'completeData', data: new Uint8Array(final), rows: height, cols: width, channels: 1, depth });
+        console.log(`  Posted completeData to webview: ${width}x${height}, depth=${depth}`);
       } catch (e) {}
     }, 0);
 
-    console.log(`=== drawRawUcharPointerArrayImage END ===`);
+    console.log(`=== drawRawPointerArrayImage END ===`);
 
   } catch (e) {
-    console.error('drawRawUcharPointerArrayImage error:', e);
+    console.error('drawRawPointerArrayImage error:', e);
     throw e;
   }
 }

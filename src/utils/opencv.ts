@@ -44,10 +44,74 @@ export function isPointerType(type: string): { isPointer: boolean; baseType: str
 
 export function isUnsignedCharBaseType(type: string): boolean {
   if (!type) return false;
-  let t = type.toLowerCase().trim();
-  // Remove common qualifiers that might be part of the base type string
-  t = t.replace(/\bconst\b/g, '').replace(/\bvolatile\b/g, '').replace(/\s+/g, ' ').trim();
+  const t = normalizeCppBaseType(type);
   return t === 'unsigned char' || t === 'uchar' || t === 'uint8_t';
+}
+
+function normalizeCppBaseType(type: string): string {
+  return type
+    .toLowerCase()
+    .trim()
+    .replace(/\bconst\b/g, '')
+    .replace(/\bvolatile\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getRawImageDepthFromBaseType(type: string): number | undefined {
+  const normalized = normalizeCppBaseType(type);
+
+  switch (normalized) {
+    case 'unsigned char':
+    case 'uchar':
+    case 'uint8_t':
+      return 0;
+    case 'char':
+    case 'signed char':
+    case 'int8_t':
+      return 1;
+    case 'unsigned short':
+    case 'ushort':
+    case 'uint16_t':
+      return 2;
+    case 'short':
+    case 'int16_t':
+      return 3;
+    case 'int':
+    case 'int32_t':
+      return 4;
+    case 'float':
+      return 5;
+    case 'double':
+      return 6;
+    default:
+      return undefined;
+  }
+}
+
+export function getRawImagePointerTypeInfo(type: string): {
+  isSupported: boolean;
+  baseType: string;
+  depth: number;
+  pointerDepth: number;
+} {
+  const pointerInfo = isPointerType(type);
+  if (!pointerInfo.isPointer) {
+    return { isSupported: false, baseType: '', depth: -1, pointerDepth: 0 };
+  }
+
+  const normalizedBaseType = normalizeCppBaseType(pointerInfo.baseType);
+  const depth = getRawImageDepthFromBaseType(normalizedBaseType);
+  if (depth === undefined) {
+    return { isSupported: false, baseType: normalizedBaseType, depth: -1, pointerDepth: pointerInfo.pointerDepth };
+  }
+
+  return {
+    isSupported: true,
+    baseType: normalizedBaseType,
+    depth,
+    pointerDepth: pointerInfo.pointerDepth
+  };
 }
 
 /**
