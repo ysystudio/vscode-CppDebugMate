@@ -33,7 +33,7 @@ export function activate(context: vscode.ExtensionContext) {
   // This enables "Move into New Window" and "Copy into New Window" functionality
   PanelManager.initialize(context);
 
-  const cvVariablesProvider = new CVVariablesProvider();
+  const cvVariablesProvider = new CVVariablesProvider(context);
   vscode.window.registerTreeDataProvider("cv-debugmate-variables", cvVariablesProvider);
 
   // Auto refresh when debug session stops or stack frame changes

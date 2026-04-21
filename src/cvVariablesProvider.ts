@@ -44,6 +44,34 @@ function getColoredCircleIcon(color: string): { light: vscode.Uri, dark: vscode.
     return { light: iconUri, dark: iconUri };
 }
 
+export function getRawPointerImageSizeInfo(baseType: string, variableName: string): string {
+    const storedDimensions = SyncManager.getRawPointerDimensions(variableName);
+    if (storedDimensions && storedDimensions.width > 0 && storedDimensions.height > 0) {
+        return `raw ${baseType} image (${storedDimensions.width}x${storedDimensions.height})`;
+    }
+
+    return `raw ${baseType} image (enter WxH)`;
+}
+
+export function parseRawPointerDimensions(value: string | undefined): { width: number; height: number } | undefined {
+    if (!value) {
+        return undefined;
+    }
+
+    const match = value.trim().match(/^(\d+)\s*[xX]\s*(\d+)$/);
+    if (!match) {
+        return undefined;
+    }
+
+    const width = parseInt(match[1], 10);
+    const height = parseInt(match[2], 10);
+    if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) {
+        return undefined;
+    }
+
+    return { width, height };
+}
+
 export class CVVariable extends vscode.TreeItem {
     public readonly isEmpty: boolean;
 
@@ -170,6 +198,21 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
 
     private variables: CVVariable[] = [];
     private groups: CVGroup[] = [];
+
+    constructor(private readonly context?: vscode.ExtensionContext) {}
+
+    private hydrateRawPointerDimensions(variableName: string): void {
+        const storedDimensions = SyncManager.getRawPointerDimensions(variableName);
+        if (storedDimensions) {
+            return;
+        }
+
+        const storedValue = this.context?.workspaceState.get<string>(`cvdm.lastDims::${variableName}`);
+        const parsedDimensions = parseRawPointerDimensions(storedValue);
+        if (parsedDimensions) {
+            SyncManager.setRawPointerDimensions(variableName, parsedDimensions.width, parsedDimensions.height);
+        }
+    }
     
     refresh(): void {
         this._onDidChangeTreeData.fire();
@@ -375,6 +418,7 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                     logDebug(`[RAW-POINTER-CHECK] Processing "${variableName}": type="${rawPointerType}"`);
                     if (rawPointerInfo.isSupported) {
                         logInfo(`[RAW-POINTER-DETECT] ✓ Detected raw ${rawPointerInfo.baseType} pointer: ${variableName} (type: ${rawPointerType}, pointerDepth=${rawPointerInfo.pointerDepth})`);
+                        this.hydrateRawPointerDimensions(variableName);
                         const pointerSuffix = rawPointerInfo.pointerDepth >= 2 ? ' **' : ' *';
                         const rawPointerVar = new CVVariable(
                             variableName,
@@ -385,7 +429,7 @@ export class CVVariablesProvider implements vscode.TreeDataProvider<CVVariable |
                             vscode.TreeItemCollapsibleState.None,
                             'mat',
                             0,
-                            `raw ${rawPointerInfo.baseType} image (enter WxH)`,
+                            getRawPointerImageSizeInfo(rawPointerInfo.baseType, variableName),
                             false,
                             undefined,
                             undefined,

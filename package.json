@@ -2,7 +2,7 @@
   "name": "cv-debugmate-cpp",
   "displayName": "CV DebugMate C++",
   "description": "Debug your Computer Vision C++ code with ease - Visualize cv::Mat, images, point clouds, and data plots directly in the VS Code debugger.",
-    "version": "1.0.58",
+    "version": "1.0.59",
   "publisher": "kirokun",
   "engines": {
     "vscode": "^1.93.0"

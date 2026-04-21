@@ -4,6 +4,12 @@ All notable changes to the "CV DebugMate C++" extension will be documented in th
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [1.0.59] - 2026-04-21
+
+### Changed
+
+- Raw numeric pointer image entries now show remembered `WxH` dimensions in the debug tree after the size has been entered once.
+
 ## [0.0.38] - 2025-01-14
 
 ### Performance
