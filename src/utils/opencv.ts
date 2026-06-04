@@ -25,16 +25,26 @@ export function isPointerType(type: string): { isPointer: boolean; baseType: str
   if (!type) return { isPointer: false, baseType: "", pointerDepth: 0 };
 
   // Normalize the type string
-  const normalizedType = type.trim();
+  const normalizedType = type.replace(/\s+/g, ' ').trim();
 
-  // Match one or more pointer stars and optional const qualifiers
-  // Examples matched: "unsigned char *", "unsigned char**", "const T * const"
-  const pointerMatch = normalizedType.match(/^(.*?)\s*(\*+)\s*(const)?$/);
+  // Match one or more pointer stars and optional trailing qualifiers.
+  // Examples matched:
+  // - "unsigned int *"
+  // - "const T * const"
+  // - "unsigned int * __ptr64"
+  // - "unsigned int ** __ptr64 const"
+  const pointerMatch = normalizedType.match(
+    /^(.*?)\s*(\*+)(?:\s*(?:const|volatile|__ptr64|__restrict|restrict))*\s*$/i
+  );
 
   if (pointerMatch) {
     let baseType = pointerMatch[1].trim();
-    // Remove leading 'const' if present
-    baseType = baseType.replace(/^const\s+/, '').trim();
+    // Normalize base type by removing storage/qualifier noise.
+    baseType = baseType
+      .replace(/\b(class|struct)\s+/gi, '')
+      .replace(/\b(const|volatile)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     const depth = pointerMatch[2] ? pointerMatch[2].length : 1;
     return { isPointer: true, baseType, pointerDepth: depth };
   }
@@ -79,6 +89,8 @@ function getRawImageDepthFromBaseType(type: string): number | undefined {
       return 3;
     case 'int':
     case 'int32_t':
+    case 'unsigned int':
+    case 'uint32_t':
       return 4;
     case 'float':
       return 5;

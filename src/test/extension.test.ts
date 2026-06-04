@@ -32,6 +32,30 @@ suite('Extension Test Suite', () => {
 		assert.strictEqual(info.pointerDepth, 2);
 	});
 
+	test('detects raw uint32_t pointer image support', () => {
+		const info = getRawImagePointerTypeInfo('uint32_t *');
+		assert.strictEqual(info.isSupported, true);
+		assert.strictEqual(info.baseType, 'uint32_t');
+		assert.strictEqual(info.depth, 4);
+		assert.strictEqual(info.pointerDepth, 1);
+	});
+
+	test('detects raw unsigned int pointer with debugger qualifiers', () => {
+		const info = getRawImagePointerTypeInfo('unsigned int * __ptr64');
+		assert.strictEqual(info.isSupported, true);
+		assert.strictEqual(info.baseType, 'unsigned int');
+		assert.strictEqual(info.depth, 4);
+		assert.strictEqual(info.pointerDepth, 1);
+	});
+
+	test('detects raw const unsigned int pointer', () => {
+		const info = getRawImagePointerTypeInfo('const unsigned int * const');
+		assert.strictEqual(info.isSupported, true);
+		assert.strictEqual(info.baseType, 'unsigned int');
+		assert.strictEqual(info.depth, 4);
+		assert.strictEqual(info.pointerDepth, 1);
+	});
+
 	test('rejects unsupported raw pointer element types', () => {
 		const info = getRawImagePointerTypeInfo('bool *');
 		assert.strictEqual(info.isSupported, false);
